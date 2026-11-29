@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Prisma, User, UserRole } from '@prisma/client';
@@ -6,7 +7,8 @@ import bcrypt from 'bcryptjs';
 import type { StringValue } from 'ms';
 
 import { PrismaService } from '../prisma/prisma.service';
-import { AuthResponse, AuthenticatedUser, PublicUser } from './auth.types';
+import { AuthResponse, AuthenticatedUser, PublicUser, RegistrationCodeResponse } from './auth.types';
+import { GenerateRegistrationCodeDto } from './dto/generate-registration-code.dto';
 import { LoginDto } from './dto/login.dto';
 import { RegisterBossDto } from './dto/register-boss.dto';
 import { UsersService } from './users.service';
@@ -20,6 +22,32 @@ export class AuthService {
     private readonly config: ConfigService,
     private readonly jwtService: JwtService,
   ) {}
+
+  async generateRegistrationCode(admin: AuthenticatedUser, dto: GenerateRegistrationCodeDto): Promise<RegistrationCodeResponse> {
+    if (admin.role !== UserRole.SYSTEM_ADMIN) {
+      throw new ForbiddenException('Only a system administrator can generate Boss registration codes.');
+    }
+
+    const rawCode = `ZK-BOSS-${randomBytes(32).toString('base64url')}`;
+    const expiresAt = new Date(Date.now() + (dto.expiresInMinutes ?? 15) * 60 * 1000);
+    const codeHash = await this.hashPassword(rawCode);
+
+    await this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(7421905)`;
+        const existingBoss = await tx.user.findFirst({ where: { role: UserRole.BOSS } });
+        if (existingBoss) throw new ConflictException('The Boss account already exists; no registration code was created.');
+        const activeCode = await tx.registrationCode.findFirst({ where: { usedAt: null, expiresAt: { gt: new Date() } } });
+        if (activeCode) throw new ConflictException('An active Boss registration code already exists.');
+        await tx.registrationCode.create({ data: { codeHash, expiresAt, issuedById: admin.id } });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+
+    // This is returned only from an authenticated SYSTEM_ADMIN endpoint. It is
+    // never included in public responses, registration responses, or logs.
+    return { code: rawCode, expiresAt };
+  }
 
   async registerBoss(dto: RegisterBossDto): Promise<AuthResponse> {
     this.assertMatchingPasswords(dto.password, dto.confirmPassword);
@@ -36,7 +64,10 @@ export class AuthService {
           const matchingCode = await this.findMatchingCode(dto.registrationCode, activeCodes);
           if (!matchingCode) throw new UnauthorizedException('The registration code is invalid or expired.');
 
-          const codeClaim = await tx.registrationCode.updateMany({ where: { id: matchingCode.id, usedAt: null }, data: { usedAt: new Date() } });
+          const codeClaim = await tx.registrationCode.updateMany({
+            where: { id: matchingCode.id, usedAt: null, expiresAt: { gt: new Date() } },
+            data: { usedAt: new Date() },
+          });
           if (codeClaim.count !== 1) throw new ConflictException('The registration code has already been used.');
 
           const shop = await tx.shop.create({ data: { name: dto.shopName.trim() } });

@@ -29,3 +29,8 @@ export interface AuthResponse {
   accessToken: string;
   user: PublicUser;
 }
+
+export interface RegistrationCodeResponse {
+  code: string;
+  expiresAt: Date;
+}

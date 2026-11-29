@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 
-const DEFAULT_EXPIRY = '24h';
+const DEFAULT_EXPIRY = '15m';
 const MAX_EXPIRY_MS = 90 * 24 * 60 * 60 * 1000;
 const LOCK_KEY = 7_421_905;
 
@@ -20,7 +20,7 @@ Generates one backend-only initial Boss registration code and prints it once.
 The raw code is never stored, logged by the API, returned by an endpoint, or bundled into Flutter.
 
 Examples:
-  npm run bootstrap:registration-code -- --expires-in=24h
+  npm run bootstrap:registration-code -- --expires-in=15m
   npm run bootstrap:registration-code -- --expires-in=7d
 
 Supported duration units: m (minutes), h (hours), d (days). Maximum: 90 days.`);

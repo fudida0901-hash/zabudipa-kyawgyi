@@ -10,6 +10,7 @@ datasource db {
 enum UserRole {
   BOSS
   STAFF
+  SYSTEM_ADMIN
 }
 
 enum StockMovementType {
@@ -69,19 +70,23 @@ model User {
   notificationRecipients NotificationRecipient[]
   deviceTokens           DeviceToken[]
   notificationPreferences NotificationPreference[]
+  issuedRegistrationCodes RegistrationCode[] @relation("RegistrationCodeIssuedBy")
 
   @@index([role])
   @@index([shopId])
 }
 
 model RegistrationCode {
-  id        String   @id @default(uuid())
-  codeHash  String
-  expiresAt DateTime
-  usedAt    DateTime?
-  createdAt DateTime @default(now())
+  id         String   @id @default(uuid())
+  codeHash   String
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime @default(now())
+  issuedById String?
+  issuedBy   User?    @relation("RegistrationCodeIssuedBy", fields: [issuedById], references: [id], onDelete: Restrict)
 
   @@index([expiresAt, usedAt])
+  @@index([issuedById])
 }
 
 model Product {
