@@ -1,0 +1,261 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  BOSS
+  STAFF
+}
+
+enum StockMovementType {
+  IN
+  OUT
+}
+
+enum StockOutType {
+  SALE
+  INTERNAL_USE
+  DAMAGED_LOST
+  OTHER_ADJUSTMENT
+}
+
+enum NotificationPriority {
+  CRITICAL
+  IMPORTANT
+  NORMAL
+}
+
+enum NotificationType {
+  LOW_STOCK
+  PRICE_CHANGED
+  STOCK_MOVEMENT
+  SYSTEM
+}
+
+model Shop {
+  id             String          @id @default(uuid())
+  name           String
+  users          User[]
+  products       Product[]
+  stockMovements StockMovement[]
+  sales          Sale[]
+  dailyPrices    DailyPrice[]
+  notifications  Notification[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+}
+
+model User {
+  id           String   @id @default(uuid())
+  shopId       String?
+  shop         Shop?    @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  fullName     String
+  phone        String
+  username     String   @unique
+  passwordHash String
+  role         UserRole
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  createdStockMovements StockMovement[] @relation("StockMovementCreatedBy")
+  createdSales          Sale[]          @relation("SaleCreatedBy")
+  changedPrices         DailyPrice[]    @relation("PriceChangedBy")
+  notificationRecipients NotificationRecipient[]
+  deviceTokens           DeviceToken[]
+  notificationPreferences NotificationPreference[]
+
+  @@index([role])
+  @@index([shopId])
+}
+
+model RegistrationCode {
+  id        String   @id @default(uuid())
+  codeHash  String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt, usedAt])
+}
+
+model Product {
+  id              String          @id @default(uuid())
+  shopId          String
+  shop            Shop            @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  name            String
+  sku             String
+  currentStockKg  Decimal         @default(0) @db.Decimal(12, 3)
+  packageCount    Int             @default(0)
+  reorderLevelKg  Decimal         @default(0) @db.Decimal(12, 3)
+  isActive        Boolean         @default(true)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  stockMovements  StockMovement[]
+  saleItems       SaleItem[]
+  packaging       ProductPackaging[]
+  dailyPrices     DailyPrice[]
+
+  @@unique([shopId, sku])
+  @@index([shopId, isActive])
+}
+
+model ProductPackaging {
+  id           String   @id @default(uuid())
+  productId    String
+  product      Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  weightKg     Decimal  @db.Decimal(8, 3)
+  packageCount Int      @default(0)
+  reorderLevelKg Decimal @default(0) @db.Decimal(12, 3)
+  isActive     Boolean  @default(true)
+  sellingPricePerKg Decimal? @db.Decimal(12, 2)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([productId, weightKg])
+  @@index([productId, isActive])
+  stockMovements StockMovement[]
+  dailyPrices DailyPrice[]
+}
+
+model DailyPrice {
+  id                 String           @id @default(uuid())
+  shopId             String
+  shop               Shop             @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  productId          String
+  product            Product          @relation(fields: [productId], references: [id], onDelete: Cascade)
+  packagingId        String
+  packaging          ProductPackaging @relation(fields: [packagingId], references: [id], onDelete: Cascade)
+  effectiveDate      DateTime         @db.Date
+  purchasePricePerKg Decimal          @db.Decimal(12, 2)
+  sellingPricePerKg  Decimal          @db.Decimal(12, 2)
+  changedById        String
+  changedBy          User             @relation("PriceChangedBy", fields: [changedById], references: [id], onDelete: Restrict)
+  createdAt          DateTime         @default(now())
+
+  @@index([shopId, effectiveDate])
+  @@index([packagingId, effectiveDate])
+  @@index([changedById, createdAt])
+}
+
+model StockMovement {
+  id            String            @id @default(uuid())
+  shopId        String
+  shop          Shop              @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  productId     String
+  product       Product           @relation(fields: [productId], references: [id], onDelete: Cascade)
+  type          StockMovementType
+  stockOutType  StockOutType?
+  packagingId   String?
+  packaging     ProductPackaging? @relation(fields: [packagingId], references: [id], onDelete: Restrict)
+  quantityKg    Decimal           @db.Decimal(12, 3)
+  packageCount  Int               @default(0)
+  transactionDate DateTime        @default(now()) @db.Date
+  unitPricePerKg Decimal?
+  amount        Decimal?          @db.Decimal(12, 2)
+  idempotencyKey String?
+  note          String?
+  createdById   String
+  createdBy     User              @relation("StockMovementCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt     DateTime          @default(now())
+
+  @@index([shopId, createdAt])
+  @@index([shopId, type, createdAt])
+  @@index([shopId, transactionDate])
+  @@index([createdById, createdAt])
+  @@unique([createdById, idempotencyKey])
+}
+
+model Sale {
+  id          String     @id @default(uuid())
+  shopId      String
+  shop        Shop       @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  totalAmount Decimal    @db.Decimal(12, 2)
+  transactionDate DateTime @default(now()) @db.Date
+  createdById String
+  createdBy   User       @relation("SaleCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  items       SaleItem[]
+  createdAt   DateTime   @default(now())
+
+  @@index([shopId, createdAt])
+  @@index([createdById, createdAt])
+}
+
+model SaleItem {
+  id          String   @id @default(uuid())
+  saleId      String
+  sale        Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  quantityKg  Decimal  @db.Decimal(12, 3)
+  amount      Decimal  @db.Decimal(12, 2)
+
+  @@index([saleId])
+  @@index([productId])
+}
+
+model Notification {
+  id          String               @id @default(uuid())
+  shopId      String
+  shop        Shop                 @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  type        NotificationType
+  priority    NotificationPriority
+  title       String
+  message     String
+  data        Json?
+  dedupeKey   String?
+  resolvedAt  DateTime?
+  createdAt   DateTime             @default(now())
+  recipients  NotificationRecipient[]
+
+  @@unique([shopId, dedupeKey])
+  @@index([shopId, createdAt])
+  @@index([shopId, type, resolvedAt])
+}
+
+model NotificationRecipient {
+  id             String       @id @default(uuid())
+  notificationId String
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  readAt         DateTime?
+  pushSentAt     DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@unique([notificationId, userId])
+  @@index([userId, readAt, createdAt])
+}
+
+model DeviceToken {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token      String
+  platform   String
+  isActive   Boolean  @default(true)
+  lastSeenAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([userId, token])
+  @@index([userId, isActive])
+}
+
+model NotificationPreference {
+  id               String           @id @default(uuid())
+  userId           String
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notificationType NotificationType
+  inAppEnabled     Boolean          @default(true)
+  pushEnabled      Boolean          @default(true)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@unique([userId, notificationType])
+}

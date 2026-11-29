@@ -1,0 +1,15 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tea_stock_manager
+      POSTGRES_PASSWORD: change-me
+      POSTGRES_DB: tea_stock_manager
+    ports:
+      - '5432:5432'
+    volumes:
+      - tea_stock_manager_postgres:/var/lib/postgresql/data
+
+volumes:
+  tea_stock_manager_postgres:
